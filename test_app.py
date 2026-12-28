@@ -109,17 +109,10 @@ class ShipmentApiTests(unittest.TestCase):
     def test_update_rejects_invalid_status_and_unknown_shipment(self):
         for body in ({"status": "lost"}, {"status": []}, {}, {"status": "delivered", "extra": 1}):
             with self.subTest(body=body):
-                self.assertEqual(
-                    self.client.patch("/shipments/SHP-1001", json=body).status_code, 400
-                )
-        self.assertEqual(self.client.get("/shipments/SHP-1001").json["status"], "in_transit")
-        self.assertEqual(
-            self.client.patch("/shipments/SHP-9999", json={"status": "delivered"}).status_code,
-            404,
-        )
-        self.assertEqual(
-            self.client.patch("/shipments/bad", json={"status": "delivered"}).status_code, 400
-        )
+                self.assertEqual(self.client.patch("/shipments/SHP-1001", json=body).status_code, 400)
+                self.assertEqual(self.client.get("/shipments/SHP-1001").json["status"], "in_transit")
+                self.assertEqual(self.client.patch("/shipments/SHP-9999", json={"status": "delivered"}).status_code, 404)
+                self.assertEqual(self.client.patch("/shipments/bad", json={"status": "delivered"}).status_code, 400)
 
 if __name__ == "__main__":
     unittest.main()
