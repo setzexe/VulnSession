@@ -14,8 +14,9 @@ def valid_shipment_id(shipment_id):
 
 def connect_database():
     database_uri = Path(app.config["DATABASE"]).resolve().as_uri() + "?mode=rw"
-    return sqlite3.connect(database_uri, uri=True)
-
+    connection = sqlite3.connect(database_uri, uri=True)
+    connection.execute("PRAGMA foreign_keys = ON")
+    return connection 
 
 def read_json_object():
     if not request.is_json:

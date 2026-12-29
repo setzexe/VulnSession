@@ -1,0 +1,102 @@
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+from app import app, connect_database
+from init_db import start_database
+
+
+class DatabaseMigrationTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.database = Path(self.directory.name) / "shipments.db"
+
+    def test_existing_shipments_are_preserved_and_assigned(self):
+        with closing(sqlite3.connect(self.database)) as connection, connection:
+            connection.execute(
+                "CREATE TABLE shipments (shipment_id TEXT PRIMARY KEY, status TEXT NOT NULL, destination TEXT NOT NULL)"
+            )
+            connection.executemany(
+                "INSERT INTO shipments VALUES (?, ?, ?)",
+                [
+                    ("SHP-1001", "delivered", "Bangkok"),
+                    ("SHP-1002", "in_transit", "Tokyo"),
+                    ("SHP-1003", "preparing", "Jakarta"),
+                ],
+            )
+
+        start_database(self.database)
+        with closing(sqlite3.connect(self.database)) as connection, connection:
+            rows = connection.execute(
+                """
+                SELECT shipments.shipment_id, shipments.status, shipments.destination, companies.name
+                FROM shipments LEFT JOIN companies ON shipments.company_id = companies.company_id
+                ORDER BY shipments.shipment_id
+                """
+            ).fetchall()
+            self.assertEqual(rows, [
+                ("SHP-1001", "delivered", "Bangkok", "Southeast Asia Snack Market"),
+                ("SHP-1002", "in_transit", "Tokyo", "Exotic BLVD"),
+                ("SHP-1003", "preparing", "Jakarta", None),
+            ])
+            users = connection.execute(
+                """
+                SELECT companies.name, users.role FROM users
+                JOIN companies ON users.company_id = companies.company_id
+                ORDER BY companies.name, users.role
+                """
+            ).fetchall()
+            self.assertEqual(users, [
+                (company, role)
+                for company in ("CyberSnackerance", "Exotic BLVD", "Southeast Asia Snack Market")
+                for role in ("employee", "owner")
+            ])
+            connection.execute(
+                "UPDATE shipments SET company_id = NULL WHERE shipment_id = ?",
+                ("SHP-1001",),
+            )
+
+        start_database(self.database)
+        with closing(sqlite3.connect(self.database)) as connection:
+            self.assertIsNone(connection.execute(
+                "SELECT company_id FROM shipments WHERE shipment_id = ?", ("SHP-1001",)
+            ).fetchone()[0])
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM users").fetchone()[0], 6)
+
+    def test_failed_migration_rolls_back_changes(self):
+        with closing(sqlite3.connect(self.database)) as connection, connection:
+            connection.execute("CREATE TABLE users (user_id INTEGER PRIMARY KEY)")
+
+        with self.assertRaises(sqlite3.OperationalError):
+            start_database(self.database)
+
+        with closing(sqlite3.connect(self.database)) as connection:
+            tables = connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
+            ).fetchall()
+            self.assertEqual(tables, [("users",)])
+
+    def test_api_connections_enforce_company_references(self):
+        start_database(self.database)
+        original_database = app.config["DATABASE"]
+        self.addCleanup(app.config.__setitem__, "DATABASE", original_database)
+        app.config["DATABASE"] = self.database
+
+        with closing(connect_database()) as connection:
+            with self.assertRaises(sqlite3.IntegrityError):
+                connection.execute(
+                    "INSERT INTO users (username, company_id, role) VALUES (?, ?, ?)",
+                    ("unknown_employee", 999, "employee"),
+                )
+            with self.assertRaises(sqlite3.IntegrityError):
+                connection.execute(
+                    "INSERT INTO shipments (shipment_id, status, destination, company_id) VALUES (?, ?, ?, ?)",
+                    ("SHP-9999", "preparing", "Singapore", 999),
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

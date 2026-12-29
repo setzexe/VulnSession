@@ -16,15 +16,30 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
-Create the database and add two example shipments:
+Create or update the database and add example companies, users, and shipments:
 
 ```sh
 python init_db.py
 ```
 
-This creates `shipments.db` beside the code. Running it again preserves existing
-shipments and adds either example shipment only if it is missing. SQLite is
-included with Python; it does not require a separate database server.
+This creates `shipments.db` beside the code. For an existing database, it adds
+company ownership without replacing shipment details: `SHP-1001` is assigned to
+Southeast Asia Snack Market and `SHP-1002` to Exotic BLVD. Other existing
+shipments remain unassigned. Running the script again preserves existing data
+and only adds missing examples. SQLite is included with Python; it does not
+require a separate database server.
+
+The database contains example employee and owner records for each company.
+They cannot sign in yet, and their roles do not restrict access. Until login is
+implemented, shipments created through the API are also unassigned. The API
+responses do not yet include ownership information.
+
+To inspect the example users and shipment ownership with SQLite:
+
+```sh
+sqlite3 shipments.db "SELECT users.username, users.role, companies.name FROM users JOIN companies ON users.company_id = companies.company_id;"
+sqlite3 shipments.db "SELECT shipments.shipment_id, COALESCE(companies.name, 'Unassigned') FROM shipments LEFT JOIN companies ON shipments.company_id = companies.company_id;"
+```
 
 Start the local server:
 

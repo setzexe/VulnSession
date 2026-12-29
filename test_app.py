@@ -63,6 +63,17 @@ class ShipmentApiTests(unittest.TestCase):
         })
         self.assertEqual(self.client.get("/shipments/SHP-1003").json, response.json)
 
+    def test_new_shipment_is_unassigned_until_authentication_exists(self):
+        response = self.client.post(
+            "/shipments", json={"shipment_id": "SHP-1003", "destination": "Singapore"}
+        )
+        self.assertEqual(response.status_code, 201)
+        with closing(sqlite3.connect(app.config["DATABASE"])) as connection:
+            company_id = connection.execute(
+                "SELECT company_id FROM shipments WHERE shipment_id = ?", ("SHP-1003",)
+            ).fetchone()[0]
+        self.assertIsNone(company_id)
+
     def test_duplicate_shipment_does_not_change_existing_record(self):
         original = self.client.get("/shipments/SHP-1001").json
         response = self.client.post(
