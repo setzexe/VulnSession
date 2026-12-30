@@ -4,9 +4,10 @@ A local learning project based on exploring logistics APIs and security (with fa
 
 ## Shipment API
 
-This API creates, looks up, and updates fake shipments in a local SQLite database. It has no
-authentication or authorization yet; do not use it with real data or expose it
-to the internet.
+This local learning API creates, looks up, and updates fake shipments in SQLite.
+It is not production-ready: it uses local HTTP and does not include protections
+such as login rate limiting or a full CSRF defense. Do not use real credentials
+or data, or expose it to the internet.
 
 Create a virtual environment and install Flask:
 
@@ -29,10 +30,27 @@ shipments remain unassigned. Running the script again preserves existing data
 and only adds missing examples. SQLite is included with Python; it does not
 require a separate database server.
 
-The database contains example employee and owner records for each company.
-They cannot sign in yet, and their roles do not restrict access. Until login is
-implemented, shipments created through the API are also unassigned. The API
-responses do not yet include ownership information.
+The database contains an example employee and owner for each company. New users
+start without passwords and cannot sign in until a password is set locally.
+Passwords are stored as hashes, not readable text.
+
+Set a password for a fake user (repeat with another username as needed):
+
+```sh
+python set_password.py southeast_owner
+python set_password.py exotic_employee
+```
+
+Choose a fake password of at least eight printable characters. Don't reuse a real
+password. The prompts do not display what you type. Changing a password signs
+that user out of existing sessions.
+
+Owners can create, view, and update their own company's shipments. Employees
+can view their own company's shipments. Shipments created by an owner are
+assigned to that owner's company by the API. Existing unassigned shipments are
+preserved but inaccessible until assigned; no assignment tool exists yet.
+Unauthorized or unassigned shipment lookups and updates return 404, like
+unknown IDs.
 
 To inspect the example users and shipment ownership with SQLite:
 
@@ -53,37 +71,53 @@ In another terminal, start the client:
 python3 client.py
 ```
 
-Choose an operation, then enter a four-digit shipment number. For example, view
+Sign in using a username and the password you set. Choose an operation, then
+enter a four-digit shipment number. For example, `southeast_owner` can view
 `1001`, create `1003` with a destination, or update `1003` to `in_transit`.
+Choose sign out when done.
 New shipments start with status `preparing`. The allowed statuses are
 `preparing`, `in_transit`, and `delivered`; this example does not enforce an
 order between them. Destinations must be 1 to 100 printable characters.
 
-The client sends an HTTP request to the API and prints its response. Try `9999`
-for a valid-looking but unknown shipment.
-
-You can also request a shipment directly:
-
-```sh
-curl -i http://127.0.0.1:5000/shipments/SHP-1001
-```
-
-For example, to create and update a shipment directly:
-
-```sh
-curl -i -X POST http://127.0.0.1:5000/shipments \
-  -H 'Content-Type: application/json' \
-  -d '{"shipment_id":"SHP-1003","destination":"Singapore"}'
-
-curl -i -X PATCH http://127.0.0.1:5000/shipments/SHP-1003 \
-  -H 'Content-Type: application/json' \
-  -d '{"status":"in_transit"}'
-```
-
-Creating an existing ID returns 409. Invalid fields or values return 400, an
-unknown shipment returns 404, and a missing JSON content type returns 415.
+The client sends HTTP requests and prints their responses. After login it keeps a
+session cookie in memory; signing out invalidates the server-side session.
+Sessions expire after eight hours. API calls without a valid session return 401.
+Employees attempting to write receive 403. Creating an existing ID returns 409,
+invalid fields return 400, and a missing JSON content type returns 415.
 
 Press Ctrl+C in the server terminal to stop it.
+
+## Audit log
+
+The local database records login attempts and shipment view, create, and update
+requests in the `audit_events` table. Each event has a UTC timestamp, action,
+outcome, and, where available, a verified actor and shipment ID. Successful
+creates and updates also record the resulting status.
+
+Failed logins have no verified actor. A claimed username is recorded only when
+it matches an existing account; other claimed names are omitted. Passwords,
+password hashes, session cookies, request bodies, and destinations are not
+stored in the audit log.
+
+The outcome `unavailable` means a shipment was not found or was inaccessible;
+the log does not claim which one happened. Invalid requests and duplicate IDs
+are marked `failed`. A role or authentication rejection is marked `denied`.
+Logout and offline password changes are not currently recorded.
+
+To see the 20 newest events, newest first:
+
+```sh
+python view_audit.py
+```
+
+A username marked `(claimed)` was typed into a failed login and was not verified.
+
+Successful logins and shipment changes are saved in the same database
+transaction as their audit events. If an event cannot be saved, the related
+action fails instead of silently succeeding. This is a local learning log, not
+tamper-proof storage or an automated detection system. Unexpected server errors
+and failures to write the log may not produce an audit event; check the server
+output for those errors.
 
 To run the API and client tests with the virtual environment active:
 

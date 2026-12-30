@@ -3,10 +3,16 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from werkzeug.security import generate_password_hash
 from app import app
 from init_db import start_database
 
 class ShipmentApiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.password = "test-password"
+        cls.password_hash = generate_password_hash(cls.password)
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
@@ -15,14 +21,19 @@ class ShipmentApiTests(unittest.TestCase):
         original_database = app.config["DATABASE"]
         self.addCleanup(app.config.__setitem__, "DATABASE", original_database)
         app.config["DATABASE"] = database_path
+        with closing(sqlite3.connect(database_path)) as connection, connection:
+            connection.execute("UPDATE users SET password_hash = ?", (self.password_hash,))
         self.client = app.test_client()
+        response = self.client.post(
+            "/login", json={"username": "southeast_owner", "password": self.password}
+        )
+        self.assertEqual(response.status_code, 200)
 
     def test_existing_shipments(self):
-        for number in ("1001", "1002"):
-            with self.subTest(number=number):
-                response = self.client.get(f"/shipments/SHP-{number}")
-                self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.json["shipment_id"], f"SHP-{number}")
+        response = self.client.get("/shipments/SHP-1001")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["shipment_id"], "SHP-1001")
+        self.assertEqual(self.client.get("/shipments/SHP-1002").status_code, 404)
 
     def test_unknown_shipment(self):
         response = self.client.get("/shipments/SHP-9999")
@@ -63,16 +74,21 @@ class ShipmentApiTests(unittest.TestCase):
         })
         self.assertEqual(self.client.get("/shipments/SHP-1003").json, response.json)
 
-    def test_new_shipment_is_unassigned_until_authentication_exists(self):
+    def test_new_shipment_belongs_to_signed_in_users_company(self):
         response = self.client.post(
             "/shipments", json={"shipment_id": "SHP-1003", "destination": "Singapore"}
         )
         self.assertEqual(response.status_code, 201)
         with closing(sqlite3.connect(app.config["DATABASE"])) as connection:
-            company_id = connection.execute(
-                "SELECT company_id FROM shipments WHERE shipment_id = ?", ("SHP-1003",)
+            company_name = connection.execute(
+                """
+                SELECT companies.name FROM shipments
+                JOIN companies ON shipments.company_id = companies.company_id
+                WHERE shipments.shipment_id = ?
+                """,
+                ("SHP-1003",),
             ).fetchone()[0]
-        self.assertIsNone(company_id)
+        self.assertEqual(company_name, "Southeast Asia Snack Market")
 
     def test_duplicate_shipment_does_not_change_existing_record(self):
         original = self.client.get("/shipments/SHP-1001").json

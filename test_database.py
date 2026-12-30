@@ -3,10 +3,8 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
-
 from app import app, connect_database
 from init_db import start_database
-
 
 class DatabaseMigrationTests(unittest.TestCase):
     def setUp(self):
@@ -97,6 +95,45 @@ class DatabaseMigrationTests(unittest.TestCase):
                     ("SHP-9999", "preparing", "Singapore", 999),
                 )
 
+    def test_existing_users_gain_password_field_without_being_replaced(self):
+        with closing(sqlite3.connect(self.database)) as connection, connection:
+            connection.execute(
+                "CREATE TABLE companies (company_id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)"
+            )
+            connection.execute(
+                """
+                CREATE TABLE users (
+                    user_id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE,
+                    company_id INTEGER NOT NULL REFERENCES companies(company_id),
+                    role TEXT NOT NULL CHECK (role IN ('employee', 'owner'))
+                )
+                """
+            )
+            connection.execute(
+                "INSERT INTO companies (company_id, name) VALUES (?, ?)",
+                (42, "Southeast Asia Snack Market"),
+            )
+            connection.execute(
+                "INSERT INTO users (user_id, username, company_id, role) VALUES (?, ?, ?, ?)",
+                (7, "southeast_owner", 42, "employee"),
+            )
+
+        start_database(self.database)
+        with closing(sqlite3.connect(self.database)) as connection, connection:
+            self.assertEqual(connection.execute(
+                "SELECT user_id, company_id, role, password_hash FROM users WHERE username = ?",
+                ("southeast_owner",),
+            ).fetchone(), (7, 42, "employee", None))
+            connection.execute(
+                "UPDATE users SET password_hash = ? WHERE username = ?",
+                ("existing-hash", "southeast_owner"),
+            )
+
+        start_database(self.database)
+        with closing(sqlite3.connect(self.database)) as connection:
+            self.assertEqual(connection.execute(
+                "SELECT password_hash FROM users WHERE username = ?", ("southeast_owner",)
+            ).fetchone()[0], "existing-hash")
 
 if __name__ == "__main__":
     unittest.main()

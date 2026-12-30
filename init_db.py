@@ -34,6 +34,9 @@ def start_database(database_path):
             )
             """
         )
+        user_columns = {row[1] for row in connection.execute("PRAGMA table_info(users)")}
+        if "password_hash" not in user_columns:
+            connection.execute("ALTER TABLE users ADD COLUMN password_hash TEXT")
         connection.executemany(
             """
             INSERT INTO users (username, company_id, role)
@@ -48,6 +51,32 @@ def start_database(database_path):
                 ("cyber_owner", "CyberSnackerance", "owner"),
                 ("cyber_employee", "CyberSnackerance", "employee"),
             ],
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS sessions (
+                session_hash TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+                expires_at INTEGER NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS audit_events (
+                event_id INTEGER PRIMARY KEY,
+                occurred_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                action TEXT NOT NULL,
+                outcome TEXT NOT NULL CHECK (outcome IN ('success', 'denied', 'unavailable', 'failed')),
+                actor_user_id INTEGER,
+                actor_username TEXT,
+                actor_company_id INTEGER,
+                claimed_username TEXT,
+                shipment_id TEXT,
+                status_after TEXT,
+                reason TEXT
+            )
+            """
         )
         connection.execute(
             """
