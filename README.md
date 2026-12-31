@@ -112,6 +112,28 @@ python view_audit.py
 
 A username marked `(claimed)` was typed into a failed login and was not verified.
 
+To investigate, filter by user, shipment, or outcome. Filters can be combined,
+and show every match, oldest first:
+
+```sh
+python view_audit.py --user southeast_employee
+python view_audit.py --shipment 1001
+python view_audit.py --user southeast_employee --outcome denied
+```
+
+To check the log for suspicious patterns:
+
+```sh
+python detect.py
+```
+
+It alerts on 5 or more failed logins for one existing account, or 3 or more
+`denied` or `unavailable` shipment requests by one signed-in user, within 5
+minutes. It only reads the log and checks all history each time it runs. An alert
+is a reason to investigate, not proof of an attack. It misses slow guessing,
+guesses spread across accounts, unknown usernames, and requests made without
+signing in.
+
 Successful logins and shipment changes are saved in the same database
 transaction as their audit events. If an event cannot be saved, the related
 action fails instead of silently succeeding. This is a local learning log, not

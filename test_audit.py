@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from werkzeug.security import generate_password_hash
 from app import SESSION_COOKIE, app
+from detect import find_alerts, read_log
 from init_db import start_database
 from view_audit import format_table, read_events
 
@@ -141,6 +142,54 @@ class AuditTests(unittest.TestCase):
             "southeast_owner", "southeast_owner (claimed)"
         ])
         self.assertIn("invalid_credentials", format_table(events))
+
+    def test_viewer_filters_combine_and_read_oldest_first(self):
+        self.login(password="incorrect-password")
+        self.login("southeast_employee")
+        self.client.get("/shipments/SHP-1001")
+        self.client.patch("/shipments/SHP-1001", json={"status": "delivered"})
+        self.login()
+        database = app.config["DATABASE"]
+        self.assertEqual(
+            [event[3] for event in read_events(database, shipment_id="SHP-1001")],
+            ["shipment.view", "shipment.update"],
+        )
+        self.assertEqual(
+            [event[2] for event in read_events(database, user="southeast_owner")],
+            ["southeast_owner (claimed)", "southeast_owner"],
+        )
+        denied = read_events(database, user="southeast_employee", outcome="denied")
+        self.assertEqual([event[3] for event in denied], ["shipment.update"])
+
+    def test_detection_flags_repeated_failures_and_blocked_requests(self):
+        database = app.config["DATABASE"]
+        for _ in range(4):
+            self.login(password="incorrect-password")
+        self.login("southeast_employee")
+        self.client.patch("/shipments/SHP-1001", json={"status": "delivered"})
+        self.client.get("/shipments/SHP-1002")
+        self.assertEqual(find_alerts(read_log(database)), [])
+        self.login(password="incorrect-password")
+        self.client.get("/shipments/SHP-9999")
+        self.assertEqual(
+            [(rule, user, len(events)) for rule, user, events in find_alerts(read_log(database))],
+            [
+                ("Repeated failed logins", "southeast_owner", 5),
+                ("Repeated blocked requests", "southeast_employee", 3),
+            ],
+        )
+
+    def test_detection_window_includes_five_minutes_and_groups_one_burst(self):
+        def failures(*seconds):
+            return [{
+                "event_id": number, "action": "login", "outcome": "denied",
+                "actor_username": None, "claimed_username": "southeast_owner",
+                "occurred_at": f"2026-01-01T00:{second // 60:02}:{second % 60:02}.000Z",
+            } for number, second in enumerate(seconds, 1)]
+        self.assertEqual(len(find_alerts(failures(0, 60, 120, 180, 300))), 1)
+        self.assertEqual(find_alerts(failures(0, 60, 120, 180, 301)), [])
+        alerts = find_alerts(failures(0, 1, 2, 3, 4, 5, 6))
+        self.assertEqual([len(events) for _, _, events in alerts], [7])
 
     def test_running_database_setup_again_preserves_events(self):
         self.assertEqual(self.login().status_code, 200)
