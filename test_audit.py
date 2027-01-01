@@ -85,7 +85,7 @@ class AuditTests(unittest.TestCase):
         events = self.events()
         self.assertEqual([event["outcome"] for event in events], ["denied", "denied"])
         self.assertTrue(all(event["actor_username"] is None for event in events))
-        self.assertTrue(all(event["reason"] == "invalid_credentials" for event in events))
+        self.assertEqual([event["reason"] for event in events], ["invalid_credentials", "unknown_username"])
         self.assertEqual(events[0]["claimed_username"], "southeast_owner")
         self.assertIsNone(events[1]["claimed_username"])
         self.assertNotIn("incorrect-password", str(events))
@@ -184,12 +184,23 @@ class AuditTests(unittest.TestCase):
             return [{
                 "event_id": number, "action": "login", "outcome": "denied",
                 "actor_username": None, "claimed_username": "southeast_owner",
+                "reason": "invalid_credentials",
                 "occurred_at": f"2026-01-01T00:{second // 60:02}:{second % 60:02}.000Z",
             } for number, second in enumerate(seconds, 1)]
         self.assertEqual(len(find_alerts(failures(0, 60, 120, 180, 300))), 1)
         self.assertEqual(find_alerts(failures(0, 60, 120, 180, 301)), [])
         alerts = find_alerts(failures(0, 1, 2, 3, 4, 5, 6))
         self.assertEqual([len(events) for _, _, events in alerts], [7])
+
+    def test_detection_does_not_count_rate_limited_attempts_as_failed_passwords(self):
+        for _ in range(5):
+            self.login(password="incorrect-password")
+        self.assertEqual(self.login().status_code, 429)
+        alerts = find_alerts(read_log(app.config["DATABASE"]))
+        self.assertEqual([(rule, len(events)) for rule, _, events in alerts], [
+            ("Repeated failed logins", 5)
+        ])
+        self.assertEqual(self.events()[-1]["reason"], "rate_limited")
 
     def test_running_database_setup_again_preserves_events(self):
         self.assertEqual(self.login().status_code, 200)
@@ -221,6 +232,13 @@ class AuditTests(unittest.TestCase):
         with closing(sqlite3.connect(app.config["DATABASE"])) as connection:
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
         self.assertIsNone(self.client.get_cookie(SESSION_COOKIE))
+
+    def test_audit_failure_rolls_back_failed_login_count(self):
+        self.reject_audits()
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.login(password="incorrect-password")
+        with closing(sqlite3.connect(app.config["DATABASE"])) as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM login_failures").fetchone()[0], 0)
 
     def test_audit_failure_prevents_unlogged_read(self):
         self.assertEqual(self.login().status_code, 200)

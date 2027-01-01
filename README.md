@@ -5,9 +5,8 @@ A local learning project based on exploring logistics APIs and security (with fa
 ## Shipment API
 
 This local learning API creates, looks up, and updates fake shipments in SQLite.
-It is not production-ready: it uses local HTTP and does not include protections
-such as login rate limiting or a full CSRF defense. Do not use real credentials
-or data, or expose it to the internet.
+It is not production-ready: it uses local HTTP and does not include a full
+CSRF defense. Do not use real credentials or data, or expose it to the internet.
 
 Create a virtual environment and install Flask:
 
@@ -87,6 +86,21 @@ invalid fields return 400, and a missing JSON content type returns 415.
 
 Press Ctrl+C in the server terminal to stop it.
 
+## Login rate limit
+
+After five failed attempts for the same username within five minutes, further
+attempts for that name receive HTTP 429 for five minutes, even with the correct
+password. `Retry-After` gives the remaining cooldown in seconds. The fifth
+failure itself returns 401. This applies to known and unknown usernames alike;
+successful login clears that username's earlier failures.
+
+The limit state is stored separately from the audit log in the local database,
+so it survives a server restart. It temporarily stores the submitted username,
+including unknown names; expired entries are removed during a later valid-format
+login attempt. The audit log never stores unknown names. Someone can deliberately
+lock out an account, and trying many different names is not limited by this rule.
+This lab is not a substitute for production-grade rate limiting.
+
 ## Audit log
 
 The local database records login attempts and shipment view, create, and update
@@ -97,7 +111,9 @@ creates and updates also record the resulting status.
 Failed logins have no verified actor. A claimed username is recorded only when
 it matches an existing account; other claimed names are omitted. Passwords,
 password hashes, session cookies, request bodies, and destinations are not
-stored in the audit log.
+stored in the audit log. `unknown_username` means the name did not match an
+account, not that the person was malicious. `rate_limited` records an attempt
+refused during a cooldown; it does not mean the password was checked.
 
 The outcome `unavailable` means a shipment was not found or was inaccessible;
 the log does not claim which one happened. Invalid requests and duplicate IDs
@@ -132,7 +148,8 @@ It alerts on 5 or more failed logins for one existing account, or 3 or more
 minutes. It only reads the log and checks all history each time it runs. An alert
 is a reason to investigate, not proof of an attack. It misses slow guessing,
 guesses spread across accounts, unknown usernames, and requests made without
-signing in.
+signing in. Attempts refused by the rate limit are not counted as failed
+passwords, because their passwords were not checked.
 
 Successful logins and shipment changes are saved in the same database
 transaction as their audit events. If an event cannot be saved, the related

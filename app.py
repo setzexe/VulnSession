@@ -1,4 +1,5 @@
 import hashlib
+import math
 import re
 import secrets 
 import sqlite3
@@ -15,6 +16,9 @@ app.config["DATABASE"] = Path(__file__).resolve().with_name("shipments.db")
 STATUSES = {"preparing", "in_transit", "delivered"} 
 SESSION_COOKIE = "lab_session"
 SESSION_TIME_SECONDS = 8 * 60 * 60 
+LOGIN_FAILURE_LIMIT = 5
+LOGIN_WINDOW_SECONDS = 5 * 60
+LOGIN_COOLDOWN_SECONDS = 5 * 60
 FAKE_PASSWORD_HASH = generate_password_hash(secrets.token_urlsafe(32)) 
 
 def valid_shipment_id(shipment_id):
@@ -124,25 +128,56 @@ def login():
     if set(data) != {"username", "password"}:
         return {"error": "Provide username and password only."}, 400
     username, password = data["username"], data["password"]
-    if (not isinstance(username, str) or not 1 <= len(username) <= 64 or not username.isprintable()
-            or not isinstance(password, str) or not 1 <= len(password) <= 1024 or not password.isprintable()):
+    if not isinstance(username, str) or not 1 <= len(username) <= 64 or not username.isprintable():
         return {"error": "Invalid username or password."}, 401
     with closing(connect_database()) as connection, connection:
+        connection.execute("BEGIN IMMEDIATE")
         connection.row_factory = sqlite3.Row
+        now = time.time() # I want a burger hehe with some fries on the side. Extra cheese. Extra please. And a cola make it ice cold. 
+        connection.execute("DELETE FROM login_failures WHERE failed_at < ?", (now - LOGIN_WINDOW_SECONDS,))
+        connection.execute("DELETE FROM login_lockouts WHERE blocked_until <= ?", (now,))
         user = connection.execute(
             "SELECT user_id, username, company_id, role, password_hash FROM users WHERE username = ?",
             (username,),
         ).fetchone()
         if user is not None:
             g.audit_claimed_username = user["username"]
+        lockout = connection.execute(
+            "SELECT blocked_until FROM login_lockouts WHERE username = ?", (username,)
+        ).fetchone()
+        if lockout is not None:
+            insert_audit_event(connection, "login", "denied", claimed_username=g.get("audit_claimed_username"), reason="rate_limited")
+            g.audit_recorded = True
+            return {"error": "Too many login attempts. Try again later."}, 429, {
+                "Retry-After": str(math.ceil(lockout["blocked_until"] - now))
+            }
+
         stored_hash = user["password_hash"] if user is not None and user["password_hash"] else FAKE_PASSWORD_HASH
-        password_matches = check_password_hash(stored_hash, password)
+        password_valid = (isinstance(password, str) and 1 <= len(password) <= 1024 and password.isprintable())
+        password_matches = password_valid and check_password_hash(stored_hash, password)
         if user is None or user["password_hash"] is None or not password_matches:
+            connection.execute(
+                "INSERT INTO login_failures (username, failed_at) VALUES (?, ?)", (username, now)
+            )
+            count = connection.execute(
+                "SELECT COUNT(*) FROM login_failures WHERE username = ?", (username,)
+            ).fetchone()[0]
+            if count >= LOGIN_FAILURE_LIMIT:
+                connection.execute(
+                    "INSERT INTO login_lockouts (username, blocked_until) VALUES (?, ?)",
+                    (username, now + LOGIN_COOLDOWN_SECONDS),
+                )
+                connection.execute("DELETE FROM login_failures WHERE username = ?", (username,))
+            insert_audit_event(connection, "login", "denied",
+                claimed_username=g.get("audit_claimed_username"),
+                reason="invalid_credentials" if user is not None else "unknown_username")
+            g.audit_recorded = True
             return {"error": "Invalid username or password."}, 401
 
+        connection.execute("DELETE FROM login_failures WHERE username = ?", (username,))
         token = secrets.token_urlsafe(32)
         token_hash = session_hash(token)
-        now = int(time.time())
+        now = int(now)
         old_hash = session_hash(request.cookies.get(SESSION_COOKIE))
         connection.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
         if old_hash is not None:

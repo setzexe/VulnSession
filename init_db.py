@@ -63,6 +63,22 @@ def start_database(database_path):
         )
         connection.execute(
             """
+            CREATE TABLE IF NOT EXISTS login_failures (
+                username TEXT NOT NULL,
+                failed_at REAL NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS login_lockouts (
+                username TEXT PRIMARY KEY,
+                blocked_until REAL NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
             CREATE TABLE IF NOT EXISTS audit_events (
                 event_id INTEGER PRIMARY KEY,
                 occurred_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),

@@ -12,7 +12,7 @@ def read_log(database_path):
         connection.row_factory = sqlite3.Row
         return connection.execute(
             """
-            SELECT event_id, occurred_at, action, outcome, actor_username, claimed_username
+            SELECT event_id, occurred_at, action, outcome, actor_username, claimed_username, reason
             FROM audit_events
             ORDER BY occurred_at, event_id
             """
@@ -40,7 +40,7 @@ def find_alerts(events):
     blocked_requests = {}
     for event in events:
         if event["action"] == "login":
-            if event["outcome"] == "denied" and event["claimed_username"] is not None:
+            if (event["outcome"] == "denied" and event["reason"] == "invalid_credentials" and event["claimed_username"] is not None):
                 failed_logins.setdefault(event["claimed_username"], []).append(event)
         elif event["outcome"] in ("denied", "unavailable") and event["actor_username"] is not None:
             blocked_requests.setdefault(event["actor_username"], []).append(event)

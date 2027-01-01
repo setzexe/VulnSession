@@ -1,8 +1,10 @@
 import sqlite3
 import tempfile 
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 from werkzeug.security import generate_password_hash
 from app import SESSION_COOKIE, app
 from init_db import start_database
@@ -49,6 +51,71 @@ class AuthenticationTests(unittest.TestCase):
                 response = self.client.post("/login", json={"username": username, "password": password})
                 self.assertEqual(response.status_code, 401)
                 self.assertEqual(response.json, {"error": "Invalid username or password."})
+
+    def test_login_limit_for_known_and_unknown_names(self):
+        with patch("app.time.time", return_value=1000) as clock:
+            for username in ("southeast_owner", "unknown-untrusted-name"):
+                for _ in range(5):
+                    response = self.client.post("/login", json={
+                        "username": username, "password": "wrong-password"
+                    })
+                    self.assertEqual(response.status_code, 401)
+                response = self.client.post("/login", json={
+                    "username": username, "password": self.password
+                })
+                self.assertEqual(response.status_code, 429)
+                self.assertEqual(response.headers["Retry-After"], "300")
+            self.assertEqual(self.login("exotic_owner").status_code, 200)
+            clock.return_value = 1299
+            self.assertEqual(self.login("southeast_owner").status_code, 429)
+            clock.return_value = 1300
+            self.assertEqual(self.login("southeast_owner").status_code, 200)
+            self.assertEqual(self.login("unknown-untrusted-name").status_code, 401)
+        with closing(sqlite3.connect(app.config["DATABASE"])) as connection:
+            events = connection.execute(
+                "SELECT claimed_username, reason FROM audit_events WHERE action = 'login'"
+            ).fetchall()
+        self.assertIn((None, "unknown_username"), events)
+        self.assertIn((None, "rate_limited"), events)
+        self.assertIn(("southeast_owner", "rate_limited"), events)
+        self.assertNotIn("unknown-untrusted-name", str(events))
+
+    def test_login_failure_window_and_success_clear_old_failures(self):
+        with patch("app.time.time", return_value=1000) as clock:
+            for _ in range(4):
+                self.client.post("/login", json={"username": "southeast_owner", "password": "wrong"})
+            clock.return_value = 1301
+            self.assertEqual(self.client.post("/login", json={
+                "username": "southeast_owner", "password": "wrong"
+            }).status_code, 401)
+            self.assertEqual(self.login("southeast_owner").status_code, 200)
+            for _ in range(4):
+                self.assertEqual(self.client.post("/login", json={
+                    "username": "southeast_owner", "password": "wrong"
+                }).status_code, 401)
+            self.assertEqual(self.login("southeast_owner").status_code, 200)
+
+    def test_five_minute_boundary_and_setup_preserve_lockout(self):
+        with patch("app.time.time", return_value=1000) as clock:
+            for _ in range(4):
+                self.client.post("/login", json={"username": "southeast_owner", "password": "wrong"})
+            clock.return_value = 1300
+            self.assertEqual(self.client.post("/login", json={
+                "username": "southeast_owner", "password": "wrong"
+            }).status_code, 401)
+            start_database(app.config["DATABASE"])
+            self.assertEqual(self.login("southeast_owner").status_code, 429)
+
+    def test_simultaneous_login_attempts_cannot_skip_limit(self):
+        def attempt(_):
+            with app.test_client() as client:
+                return client.post("/login", json={
+                    "username": "southeast_owner", "password": "wrong"
+                }).status_code
+
+        with ThreadPoolExecutor(max_workers=6) as executor:
+            statuses = list(executor.map(attempt, range(6)))
+        self.assertEqual(sorted(statuses), [401, 401, 401, 401, 401, 429])
 
     def test_employee_can_view_own_company_but_cannot_write(self):
         self.assertEqual(self.login("southeast_employee").status_code, 200)
