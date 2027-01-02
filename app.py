@@ -253,7 +253,7 @@ def create_shipment():
             """
             INSERT INTO shipments (shipment_id, status, destination, company_id)
             VALUES (?, ?, ?, ?)
-            ON CONFLICT(shipment_id) DO NOTHING
+            ON CONFLICT(company_id, shipment_id) DO NOTHING
             """,
             (shipment_id, "preparing", destination, g.user["company_id"]),
         )

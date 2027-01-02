@@ -97,13 +97,16 @@ def start_database(database_path):
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS shipments (
-                shipment_id TEXT PRIMARY KEY,
+                shipment_id TEXT NOT NULL,
                 status TEXT NOT NULL,
-                destination TEXT NOT NULL
+                destination TEXT NOT NULL,
+                company_id INTEGER REFERENCES companies(company_id),
+                UNIQUE (company_id, shipment_id)
             )
             """
         )
-        columns = {row[1] for row in connection.execute("PRAGMA table_info(shipments)")}
+        shipment_info = connection.execute("PRAGMA table_info(shipments)").fetchall()
+        columns = {row[1] for row in shipment_info}
         if "company_id" not in columns:
             connection.execute(
                 "ALTER TABLE shipments ADD COLUMN company_id INTEGER REFERENCES companies(company_id)"
@@ -119,15 +122,41 @@ def start_database(database_path):
                     ("Exotic BLVD", "SHP-1002"),
                 ],
             )
+        if any(row[1] == "shipment_id" and row[5] for row in shipment_info):
+            connection.execute(
+                """
+                CREATE TABLE shipments_scoped (
+                    shipment_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    destination TEXT NOT NULL,
+                    company_id INTEGER REFERENCES companies(company_id),
+                    UNIQUE (company_id, shipment_id)
+                )
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO shipments_scoped (shipment_id, status, destination, company_id)
+                SELECT shipment_id, status, destination, company_id FROM shipments
+                """
+            )
+            connection.execute("DROP TABLE shipments")
+            connection.execute("ALTER TABLE shipments_scoped RENAME TO shipments")
+        connection.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS shipments_unassigned_id
+            ON shipments (shipment_id) WHERE company_id IS NULL
+            """
+        )
         connection.executemany(
             """
             INSERT INTO shipments (shipment_id, status, destination, company_id)
-            VALUES (?, ?, ?, (SELECT company_id FROM companies WHERE name = ?))
-            ON CONFLICT(shipment_id) DO NOTHING
+            SELECT ?, ?, ?, (SELECT company_id FROM companies WHERE name = ?)
+            WHERE NOT EXISTS (SELECT 1 FROM shipments WHERE shipment_id = ?)
             """,
             [
-                ("SHP-1001", "in_transit", "Singapore", "Southeast Asia Snack Market"),
-                ("SHP-1002", "preparing", "China", "Exotic BLVD"),
+                ("SHP-1001", "in_transit", "Singapore", "Southeast Asia Snack Market", "SHP-1001"),
+                ("SHP-1002", "preparing", "China", "Exotic BLVD", "SHP-1002"),
             ],
         )
 

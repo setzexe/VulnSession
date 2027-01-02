@@ -46,7 +46,9 @@ that user out of existing sessions.
 
 Owners can create, view, and update their own company's shipments. Employees
 can view their own company's shipments. Shipments created by an owner are
-assigned to that owner's company by the API. Existing unassigned shipments are
+assigned to that owner's company by the API. A shipment ID is unique within a
+company: different companies can each have an `SHP-1002`, but the same company
+cannot create that ID twice. Existing unassigned shipments are
 preserved but inaccessible until assigned; no assignment tool exists yet.
 Unauthorized or unassigned shipment lookups and updates return 404, like
 unknown IDs.
@@ -81,8 +83,9 @@ order between them. Destinations must be 1 to 100 printable characters.
 The client sends HTTP requests and prints their responses. After login it keeps a
 session cookie in memory; signing out invalidates the server-side session.
 Sessions expire after eight hours. API calls without a valid session return 401.
-Employees attempting to write receive 403. Creating an existing ID returns 409,
-invalid fields return 400, and a missing JSON content type returns 415.
+Employees attempting to write receive 403. Creating an ID already used by the
+same company returns 409, invalid fields return 400, and a missing JSON content
+type returns 415.
 
 Press Ctrl+C in the server terminal to stop it.
 
@@ -127,6 +130,10 @@ python view_audit.py
 ```
 
 A username marked `(claimed)` was typed into a failed login and was not verified.
+The `Actor company` column is the signed-in user's company, not necessarily
+the owner of a shipment they unsuccessfully tried to access. It is blank when
+the actor is not authenticated. A shipment filter may include events from
+different companies that use the same shipment ID.
 
 To investigate, filter by user, shipment, or outcome. Filters can be combined,
 and show every match, oldest first:

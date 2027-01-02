@@ -98,6 +98,33 @@ class ShipmentApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertEqual(self.client.get("/shipments/SHP-1001").json, original)
 
+    def test_same_id_belongs_to_each_company_separately(self):
+        response = self.client.post(
+            "/shipments", json={"shipment_id": "SHP-1002", "destination": "Singapore"}
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(self.client.get("/shipments/SHP-1002").json["destination"], "Singapore")
+        self.assertEqual(self.client.post(
+            "/shipments", json={"shipment_id": "SHP-1002", "destination": "Elsewhere"}
+        ).status_code, 409)
+        self.assertEqual(self.client.patch(
+            "/shipments/SHP-1002", json={"status": "delivered"}
+        ).status_code, 200)
+
+        self.assertEqual(self.client.post(
+            "/login", json={"username": "exotic_owner", "password": self.password}
+        ).status_code, 200)
+        other = self.client.get("/shipments/SHP-1002")
+        self.assertEqual(other.json["destination"], "China")
+        self.assertEqual(other.json["status"], "preparing")
+        self.assertEqual(self.client.patch(
+            "/shipments/SHP-1002", json={"status": "in_transit"}
+        ).status_code, 200)
+        self.assertEqual(self.client.post(
+            "/login", json={"username": "southeast_owner", "password": self.password}
+        ).status_code, 200)
+        self.assertEqual(self.client.get("/shipments/SHP-1002").json["status"], "delivered")
+
     def test_create_rejects_invalid_fields(self):
         invalid_bodies = [
             {"shipment_id": "bad", "destination": "Singapore"},

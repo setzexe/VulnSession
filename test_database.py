@@ -77,6 +77,64 @@ class DatabaseMigrationTests(unittest.TestCase):
             ).fetchall()
             self.assertEqual(tables, [("users",)])
 
+    def test_migrates_existing_owned_and_unassigned_shipments(self):
+        with closing(sqlite3.connect(self.database)) as connection, connection:
+            connection.execute("CREATE TABLE companies (company_id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)")
+            connection.executemany("INSERT INTO companies VALUES (?, ?)", [
+                (1, "Southeast Asia Snack Market"), (2, "Exotic BLVD")
+            ])
+            connection.execute(
+                "CREATE TABLE shipments (shipment_id TEXT PRIMARY KEY, status TEXT NOT NULL, "
+                "destination TEXT NOT NULL, company_id INTEGER REFERENCES companies(company_id))"
+            )
+            original = [
+                ("SHP-1001", "delivered", "Bangkok", 1),
+                ("SHP-1002", "in_transit", "Tokyo", 2),
+                ("SHP-1003", "preparing", "Jakarta", None),
+            ]
+            connection.executemany("INSERT INTO shipments VALUES (?, ?, ?, ?)", original)
+
+        start_database(self.database)
+        start_database(self.database)
+        with closing(sqlite3.connect(self.database)) as connection, connection:
+            self.assertEqual(connection.execute(
+                "SELECT shipment_id, status, destination, company_id FROM shipments ORDER BY shipment_id"
+            ).fetchall(), original)
+            connection.execute(
+                "INSERT INTO shipments VALUES (?, ?, ?, ?)", ("SHP-1002", "preparing", "Singapore", 1)
+            )
+            with self.assertRaises(sqlite3.IntegrityError):
+                connection.execute(
+                    "INSERT INTO shipments VALUES (?, ?, ?, ?)", ("SHP-1002", "preparing", "Singapore", 1)
+                )
+            with self.assertRaises(sqlite3.IntegrityError):
+                connection.execute(
+                    "INSERT INTO shipments VALUES (?, ?, ?, ?)", ("SHP-1003", "preparing", "Singapore", None)
+                )
+            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+        start_database(self.database)
+        with closing(sqlite3.connect(self.database)) as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM shipments").fetchone()[0], 4)
+
+    def test_failed_shipment_rebuild_preserves_original_data(self):
+        with closing(sqlite3.connect(self.database)) as connection, connection:
+            connection.execute(
+                "CREATE TABLE shipments (shipment_id TEXT PRIMARY KEY, status TEXT NOT NULL, "
+                "destination TEXT NOT NULL)"
+            )
+            connection.execute("INSERT INTO shipments VALUES (NULL, 'preparing', 'Singapore')")
+        with self.assertRaises(sqlite3.IntegrityError):
+            start_database(self.database)
+        with closing(sqlite3.connect(self.database)) as connection:
+            self.assertEqual(connection.execute("SELECT * FROM shipments").fetchall(), [
+                (None, "preparing", "Singapore")
+            ])
+            self.assertEqual(
+                [row[1] for row in connection.execute("PRAGMA table_info(shipments)")],
+                ["shipment_id", "status", "destination"],
+            )
+
     def test_api_connections_enforce_company_references(self):
         start_database(self.database)
         original_database = app.config["DATABASE"]

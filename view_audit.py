@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing
 from init_db import DATABASE
 
-HEADERS = ("ID", "Time (UTC)", "User", "Action", "Shipment", "New status", "Outcome", "Reason")
+HEADERS = ("ID", "Time (UTC)", "User", "Actor company", "Action", "Shipment", "New status", "Outcome", "Reason")
 
 def read_events(database_path, user=None, shipment_id=None, outcome=None):
     conditions = []
@@ -13,7 +13,7 @@ def read_events(database_path, user=None, shipment_id=None, outcome=None):
         conditions.append("COALESCE(actor_username, claimed_username) = ?")
         values.append(user)
     if shipment_id is not None:
-        conditions.append("shipment_id = ?")
+        conditions.append("audit_events.shipment_id = ?")
         values.append(shipment_id)
     if outcome is not None:
         conditions.append("outcome = ?")
@@ -28,9 +28,10 @@ def read_events(database_path, user=None, shipment_id=None, outcome=None):
         return connection.execute(
             f"""
             SELECT event_id, occurred_at,
-                   COALESCE(actor_username, claimed_username || ' (claimed)'),
-                   action, shipment_id, status_after, outcome, reason
+                   COALESCE(actor_username, claimed_username || ' (claimed)'), companies.name,
+                   action, audit_events.shipment_id, status_after, outcome, reason
             FROM audit_events
+            LEFT JOIN companies ON companies.company_id = audit_events.actor_company_id
             {ending}
             """,
             values,

@@ -151,7 +151,7 @@ class AuditTests(unittest.TestCase):
         self.login()
         database = app.config["DATABASE"]
         self.assertEqual(
-            [event[3] for event in read_events(database, shipment_id="SHP-1001")],
+            [event[4] for event in read_events(database, shipment_id="SHP-1001")],
             ["shipment.view", "shipment.update"],
         )
         self.assertEqual(
@@ -159,7 +159,18 @@ class AuditTests(unittest.TestCase):
             ["southeast_owner (claimed)", "southeast_owner"],
         )
         denied = read_events(database, user="southeast_employee", outcome="denied")
-        self.assertEqual([event[3] for event in denied], ["shipment.update"])
+        self.assertEqual([event[4] for event in denied], ["shipment.update"])
+
+    def test_viewer_shows_actor_company_without_assigning_claimed_logins(self):
+        self.login(password="incorrect-password")
+        self.assertEqual(self.login().status_code, 200)
+        self.client.post("/shipments", json={"shipment_id": "SHP-1002", "destination": "Singapore"})
+        self.assertEqual(self.login("exotic_owner").status_code, 200)
+        self.client.get("/shipments/SHP-1002")
+        events = read_events(app.config["DATABASE"], shipment_id="SHP-1002")
+        self.assertEqual([event[3] for event in events], ["Southeast Asia Snack Market", "Exotic BLVD"])
+        self.assertIsNone(read_events(app.config["DATABASE"], user="southeast_owner")[0][3])
+        self.assertIn("Actor company", format_table(events))
 
     def test_detection_flags_repeated_failures_and_blocked_requests(self):
         database = app.config["DATABASE"]
