@@ -6,9 +6,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from werkzeug.security import generate_password_hash
 from app import SESSION_COOKIE, app
-from detect import find_alerts, read_log
+from scripts.detect import find_alerts, read_log
 from init_db import start_database
-from view_audit import format_table, read_events
+from scripts.view_audit import format_table, read_events
 
 class AuditTests(unittest.TestCase):
     @classmethod

@@ -8,7 +8,7 @@ from unittest.mock import patch
 from werkzeug.security import generate_password_hash
 from app import SESSION_COOKIE, app
 from init_db import start_database
-from set_password import set_password
+from scripts.set_password import set_password
 
 class AuthenticationTests(unittest.TestCase):
     @classmethod
